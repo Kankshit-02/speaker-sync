@@ -29,6 +29,13 @@ Connect both speakers over Bluetooth, then:
 previous output on exit. The default speakers are "JBL GO" and "JBL Go 3". Pass
 `--out "Name A" "Name B"` for others.
 
+## Web page
+
+While the script runs, the same controls are on a web page at
+http://127.0.0.1:8765. `run.sh` opens it for you. The page is also published
+with GitHub Pages and connects to the script on your Mac when it is running.
+The script accepts commands only from its own page and from the published one.
+
 ## Commands
 
 | Command | Action |

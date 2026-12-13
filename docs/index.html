@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speaker sync</title>
+<style>
+  :root {
+    --bg: #0e1014; --card: #171a21; --line: #262b36; --text: #e8eaf0; --dim: #8b93a5;
+    --accent: #5eead4; --good: #4ade80; --warn: #fbbf24; --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 20px 64px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
+  h1 { font-size: 20px; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.08em; margin: 0 0 14px; }
+  .pill { font-size: 12px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); color: var(--dim); display: flex; align-items: center; gap: 7px; }
+  .pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
+  .pill.on i { background: var(--good); box-shadow: 0 0 8px var(--good); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  .gap { text-align: center; padding: 28px 20px 24px; }
+  .gap .num { font-size: 64px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+  .gap .num small { font-size: 22px; font-weight: 500; color: var(--dim); margin-left: 6px; }
+  .gap .sub { color: var(--dim); margin-top: 10px; min-height: 22px; }
+  .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .lane { display: grid; grid-template-columns: 96px 1fr 120px; align-items: center; gap: 12px; margin: 12px 0; }
+  .lane .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lane .note { color: var(--dim); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
+  .track { height: 26px; border-radius: 7px; background: #10131a; border: 1px solid var(--line); position: relative; overflow: hidden; }
+  .track .hold { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(135deg, #2a303d 0 6px, #1d222c 6px 12px); transition: width .4s; }
+  .track .play { position: absolute; inset: 0 0 0 auto; background: linear-gradient(90deg, #2dd4bf, #5eead4); opacity: .85; transition: width .4s; }
+  .legend { display: flex; gap: 18px; color: var(--dim); font-size: 12px; margin-top: 14px; }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .legend .l1::before { background: #2a303d; } .legend .l2::before { background: var(--accent); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  button {
+    font: inherit; color: var(--text); background: #1f2430; border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 14px; cursor: pointer; transition: background .15s, transform .05s;
+    font-variant-numeric: tabular-nums;
+  }
+  button:hover { background: #283040; }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: #06241f; border-color: transparent; font-weight: 650; flex: 1; padding: 13px 14px; }
+  button.primary:hover { background: #7ff3e0; }
+  .nudge { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+  .hint { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
+  .bar { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 16px; display: none; }
+  .bar.on { display: block; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .bar.on i { animation: fill 8.5s linear forwards; }
+  @keyframes fill { to { width: 100%; } }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .stat b { display: block; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--dim); font-size: 12px; }
+  .log { font: 12.5px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dim); max-height: 190px; overflow: auto; }
+  .log div:last-child { color: var(--text); }
+  .log time { opacity: .6; margin-right: 10px; }
+  code, pre { font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre { background: #10131a; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow: auto; margin: 8px 0 16px; color: var(--accent); }
+  ol { padding-left: 20px; margin: 0; } li { margin-bottom: 4px; }
+  a { color: var(--accent); }
+  [hidden] { display: none !important; }
+  footer { color: var(--dim); font-size: 12px; text-align: center; margin-top: 28px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Speaker sync</h1>
+    <div class="pill" id="pill"><i></i><span id="pillText">Not connected</span></div>
+  </header>
+
+  <section id="offline" hidden>
+    <div class="card">
+      <h2>Start the script</h2>
+      <p style="margin-top:0">This page controls a small program on your Mac that plays the same sound on two Bluetooth speakers and removes the echo between them. The program is not running, or this browser blocked the connection to it.</p>
+      <ol>
+        <li>Install the tools once.
+          <pre>brew install --cask blackhole-2ch
+brew install switchaudio-osx uv
+git clone https://github.com/Kankshit-02/speaker-sync</pre></li>
+        <li>Connect both speakers over Bluetooth, then start the program.
+          <pre>speaker-sync/run.sh</pre></li>
+        <li>This page connects by itself within a second. If the browser asks to allow access to devices on your local network, allow it. If it stays disconnected, open <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a> instead.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="online" hidden>
+    <div class="card gap">
+      <div class="num" id="gapNum">0<small>ms</small></div>
+      <div class="sub" id="gapSub"></div>
+      <div class="bar" id="bar"><i></i></div>
+    </div>
+
+    <div class="card">
+      <h2>Who waits</h2>
+      <div id="lanes"></div>
+      <div class="legend"><span class="l1">Holding sound back</span><span class="l2">Playing</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Controls</h2>
+      <div class="row">
+        <button class="primary" id="cal">Sync with microphone</button>
+        <button id="measure">Measure only</button>
+      </div>
+      <div class="nudge">
+        <button data-cmd="-10">&minus;10 ms</button>
+        <button data-cmd="-1">&minus;1 ms</button>
+        <button data-cmd="+1">+1 ms</button>
+        <button data-cmd="+10">+10 ms</button>
+      </div>
+      <p class="hint" id="hint"></p>
+    </div>
+
+    <div class="card">
+      <h2>Health</h2>
+      <div class="stats">
+        <div class="stat"><b id="drift">0.0</b><span>ms per minute of drift cancelled</span></div>
+        <div class="stat"><b id="buf">0.0</b><span>ms worst buffer error</span></div>
+        <div class="stat"><b id="drops">0</b><span>dropouts since start</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Activity</h2>
+      <div class="log" id="log"></div>
+    </div>
+  </section>
+
+  <footer><a href="https://github.com/Kankshit-02/speaker-sync">Source on GitHub</a></footer>
+</main>
+
+<script>
+const local = ["127.0.0.1", "localhost"].includes(location.hostname);
+const API = local ? "" : "http://127.0.0.1:8765";
+const $ = id => document.getElementById(id);
+let state = null, logSeen = "";
+
+async function send(cmd) {
+  try {
+    await fetch(API + "/api/cmd", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cmd }) });
+    poll();
+  } catch (e) {}
+}
+
+function ago(seconds) {
+  if (seconds < 60) return Math.round(seconds) + " seconds ago";
+  return Math.round(seconds / 60) + " min ago";
+}
+
+function render(s) {
+  const [a, b] = s.speakers;
+  $("pill").classList.add("on");
+  $("pillText").textContent = s.demo ? "Connected, metronome demo" : "Connected";
+  $("offline").hidden = true;
+  $("online").hidden = false;
+
+  // Big number: the last gap the microphone heard.
+  const num = $("gapNum"), sub = $("gapSub");
+  if (s.busy) {
+    sub.textContent = "Listening. Sound is muted for about 8 seconds while the speakers chirp.";
+  } else if (!s.last) {
+    num.innerHTML = "&ndash;<small>ms</small>";
+    num.className = "num";
+    sub.textContent = "Not measured yet. Press Sync with microphone.";
+  } else {
+    const g = Math.abs(s.last.gap_ms);
+    const late = s.last.gap_ms >= 0 ? b.name : a.name;
+    num.innerHTML = g.toFixed(1) + "<small>ms</small>";
+    num.className = "num " + (s.last.fixed || g < 5 ? "good" : g < 20 ? "warn" : "bad");
+    sub.textContent = (s.last.fixed
+      ? `${late} was this far behind. Corrected ${ago(s.now - s.last.t)}.`
+      : `${late} is this far behind. Measured ${ago(s.now - s.last.t)}.`);
+  }
+  $("bar").classList.toggle("on", s.busy);
+
+  // Lanes: the striped part is how long each speaker holds the sound.
+  const scale = Math.max(100, a.wait_ms, b.wait_ms) * 1.25;
+  $("lanes").innerHTML = s.speakers.map(sp => {
+    const hold = sp.wait_ms / scale * 100;
+    const note = sp.waiting ? "waiting for sound" : sp.wait_ms < 0.5 ? "plays right away" : `waits ${sp.wait_ms.toFixed(0)} ms`;
+    return `<div class="lane"><div class="name">${sp.name}</div>
+      <div class="track"><div class="hold" style="width:${hold}%"></div><div class="play" style="width:${100 - hold}%"></div></div>
+      <div class="note">${note}</div></div>`;
+  }).join("");
+
+  for (const btn of document.querySelectorAll("button")) btn.disabled = s.busy;
+  $("hint").textContent = `Plus delays ${a.name}. Minus delays ${b.name}. Press Sync twice, a minute apart, and the program also learns how fast the speakers drift.`;
+
+  $("drift").textContent = (s.drift_per_min >= 0 ? "+" : "") + s.drift_per_min.toFixed(1);
+  $("buf").textContent = Math.max(...s.speakers.map(sp => Math.abs(sp.buffer_ms))).toFixed(1);
+  $("drops").textContent = s.speakers.reduce((n, sp) => n + sp.underruns, 0);
+
+  const key = s.log.length ? s.log[s.log.length - 1].t + ":" + s.log.length : "";
+  if (key !== logSeen) {
+    logSeen = key;
+    const box = $("log");
+    box.textContent = "";
+    for (const entry of s.log) {
+      const row = document.createElement("div");
+      const t = document.createElement("time");
+      t.textContent = new Date(entry.t * 1000).toLocaleTimeString();
+      row.append(t, entry.text);
+      box.append(row);
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+async function poll() {
+  try {
+    const r = await fetch(API + "/api/state", { cache: "no-store" });
+    state = await r.json();
+    render(state);
+  } catch (e) {
+    state = null;
+    $("pill").classList.remove("on");
+    $("pillText").textContent = "Not connected";
+    $("offline").hidden = false;
+    $("online").hidden = true;
+  }
+}
+
+$("cal").onclick = () => send("cal");
+$("measure").onclick = () => send("m");
+for (const btn of document.querySelectorAll("[data-cmd]")) btn.onclick = () => send(btn.dataset.cmd);
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

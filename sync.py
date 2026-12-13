@@ -19,12 +19,18 @@ Commands while running:
   =N         set the gap to N milliseconds
   s          show status
   q          quit
+
+The same controls are on a web page at http://127.0.0.1:8765 while this runs.
 """
 
 import argparse
+import json
+import re
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import numpy as np
 import sounddevice as sd
@@ -233,6 +239,60 @@ def measure_gap(mixer, mic):
     return ((tb - ta - SR + period // 2) % period - period // 2) / SR
 
 
+def serve_ui(port, origins, get_state, submit):
+    """Web page and JSON API for the controls. Listens on this Mac only."""
+    page = Path(__file__).parent / "docs" / "index.html"
+    allowed = {f"http://127.0.0.1:{port}", f"http://localhost:{port}", *origins}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def reply(self, code, body=b"", kind="application/json"):
+            origin = self.headers.get("Origin")
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            if origin in allowed:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Access-Control-Allow-Private-Network", "true")
+                self.send_header("Vary", "Origin")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_OPTIONS(self):
+            self.reply(204)
+
+        def do_GET(self):
+            if self.path == "/api/state":
+                self.reply(200, json.dumps(get_state()).encode())
+            elif self.path in ("/", "/index.html"):
+                self.reply(200, page.read_bytes(), "text/html; charset=utf-8")
+            else:
+                self.reply(404)
+
+        def do_POST(self):
+            # Only our own page may send commands, not any website open in the browser.
+            origin = self.headers.get("Origin")
+            if self.path != "/api/cmd" or (origin is not None and origin not in allowed):
+                return self.reply(403)
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                cmd = str(body["cmd"])
+            except (ValueError, KeyError, TypeError):
+                return self.reply(400)
+            if not re.fullmatch(r"cal|m|[+\-=]\d+(\.\d+)?", cmd):
+                return self.reply(400)
+            submit(cmd)
+            self.reply(200, b"{}")
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", nargs=2, default=["JBL GO", "JBL Go 3"], metavar=("A", "B"))
@@ -241,6 +301,9 @@ def main():
     p.add_argument("--gap", type=float, default=0.0, help="starting gap in ms, positive delays speaker A")
     p.add_argument("--block", type=int, default=256, help="source block size in samples")
     p.add_argument("--demo", action="store_true", help="play a metronome tick instead of reading BlackHole")
+    p.add_argument("--port", type=int, default=8765, help="port of the web page, 0 turns it off")
+    p.add_argument("--origin", action="append", default=["https://kankshit-02.github.io"],
+                   help="extra website allowed to control this script")
     args = p.parse_args()
 
     mixer = Mixer()
@@ -254,6 +317,14 @@ def main():
     # gap at the same rate to cancel it.
     rate = 0.0                # ms of gap change per second
     last_cal = None
+    last = None               # most recent microphone measurement, for the web page
+    log = []
+    busy = threading.Lock()
+
+    def say(text):
+        print(text)
+        log.append({"t": time.time(), "text": text})
+        del log[:-30]
 
     def apply_gap(jump=True):
         for sp, ms in ((a, max(gap_ms, 0)), (b, max(-gap_ms, 0))):
@@ -264,7 +335,7 @@ def main():
         if not jump:
             return
         late, ms = (a, gap_ms) if gap_ms >= 0 else (b, -gap_ms)
-        print(f"{late.name} now waits {ms:.0f} ms")
+        say(f"{late.name} now waits {ms:.0f} ms")
 
     stop = threading.Event()
     source = None
@@ -284,40 +355,23 @@ def main():
             dropped[0] += 1
         mixer.write(data)
 
-    if args.demo:
-        threading.Thread(target=demo_source, args=(mixer, stop), daemon=True).start()
-    else:
-        global SRC
-        src_dev = find_device(args.source, "input")
-        SRC = int(sd.query_devices(src_dev)["default_samplerate"])
-        source = sd.InputStream(
-            device=src_dev, samplerate=SRC, channels=2, dtype="float32",
-            blocksize=args.block, latency="low", callback=source_cb,
-        )
-        source.start()
-    for sp in mixer.speakers:
-        sp.stream.start()
-    apply_gap()
-    print("Commands: cal, +N, -N, =N, s, q")
-
-    try:
-        for line in sys.stdin:
-            cmd = line.strip().lower()
-            if cmd == "q":
-                break
+    def run(cmd):
+        nonlocal gap_ms, rate, last_cal, last
+        with busy:
             if cmd in ("cal", "m"):
-                print("Listening for about 8 seconds...")
+                say("Listening for about 8 seconds...")
                 try:
                     gap = measure_gap(mixer, mic) * 1000
                 except RuntimeError as e:
-                    print(e)
-                    continue
-                print(f"{b.name} played {gap:+.1f} ms after {a.name}")
+                    say(str(e))
+                    return
+                say(f"{b.name} played {gap:+.1f} ms after {a.name}")
+                last = {"gap_ms": gap, "fixed": cmd == "cal", "t": time.time()}
                 if cmd == "cal":
                     now = time.monotonic()
                     if last_cal is not None and now - last_cal > 20 and abs(gap) < 30:
                         rate += gap / (now - last_cal)
-                        print(f"Drift learned: {rate * 60:+.1f} ms per minute, now cancelled")
+                        say(f"Drift learned: {rate * 60:+.1f} ms per minute, now cancelled")
                     last_cal = now
                     gap_ms += gap
                     apply_gap()
@@ -333,11 +387,58 @@ def main():
                     value = float(cmd[1:])
                 except ValueError:
                     print("Use a number, for example +10")
-                    continue
+                    return
                 gap_ms = value if cmd[0] == "=" else gap_ms + (value if cmd[0] == "+" else -value)
                 apply_gap()
             elif cmd:
                 print("Commands: cal, +N, -N, =N, s, q")
+
+    def get_state():
+        return {
+            "speakers": [{
+                "name": sp.name,
+                "wait_ms": sp.extra * 1000,
+                "buffer_ms": (sp.fill_s / SRC - BASE_SEC - sp.extra) * 1000,
+                "underruns": sp.underruns,
+                "waiting": sp.priming,
+            } for sp in mixer.speakers],
+            "gap_ms": gap_ms,
+            "drift_per_min": rate * 60,
+            "busy": busy.locked(),
+            "last": last,
+            "now": time.time(),
+            "demo": args.demo,
+            "log": log,
+        }
+
+    if args.demo:
+        threading.Thread(target=demo_source, args=(mixer, stop), daemon=True).start()
+    else:
+        global SRC
+        src_dev = find_device(args.source, "input")
+        SRC = int(sd.query_devices(src_dev)["default_samplerate"])
+        source = sd.InputStream(
+            device=src_dev, samplerate=SRC, channels=2, dtype="float32",
+            blocksize=args.block, latency="low", callback=source_cb,
+        )
+        source.start()
+    for sp in mixer.speakers:
+        sp.stream.start()
+    apply_gap()
+    if args.port:
+        serve_ui(args.port, args.origin, get_state,
+                 lambda cmd: threading.Thread(target=run, args=(cmd,), daemon=True).start())
+        print(f"Controls: http://127.0.0.1:{args.port}")
+    print("Commands: cal, +N, -N, =N, s, q")
+
+    try:
+        for line in sys.stdin:
+            cmd = line.strip().lower()
+            if cmd == "q":
+                break
+            run(cmd)
+        else:
+            stop.wait()       # no keyboard attached, keep playing until killed
     except KeyboardInterrupt:
         pass
     finally:

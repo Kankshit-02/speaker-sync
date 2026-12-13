@@ -8,4 +8,5 @@ fi
 previous="$(SwitchAudioSource -c -t output)"
 trap 'SwitchAudioSource -t output -s "$previous" >/dev/null' EXIT
 SwitchAudioSource -t output -s "BlackHole 2ch" >/dev/null
+(sleep 3; open "http://127.0.0.1:8765") &
 uv run sync.py "$@"
