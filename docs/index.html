@@ -27,7 +27,7 @@
   .gap .num small { font-size: 22px; font-weight: 500; color: var(--dim); margin-left: 6px; }
   .gap .sub { color: var(--dim); margin-top: 10px; min-height: 22px; }
   .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-  .lane { display: grid; grid-template-columns: 96px 1fr 120px; align-items: center; gap: 12px; margin: 12px 0; }
+  .lane { display: grid; grid-template-columns: 150px 1fr 120px; align-items: center; gap: 12px; margin: 12px 0; }
   .lane .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lane .note { color: var(--dim); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
   .track { height: 26px; border-radius: 7px; background: #10131a; border: 1px solid var(--line); position: relative; overflow: hidden; }
@@ -47,12 +47,19 @@
   button:disabled { opacity: .45; cursor: not-allowed; }
   button.primary { background: var(--accent); color: #06241f; border-color: transparent; font-weight: 650; flex: 1; padding: 13px 14px; }
   button.primary:hover { background: #7ff3e0; }
-  .nudge { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+  .nudge { display: grid; grid-template-columns: 150px repeat(5, 1fr); align-items: center; gap: 8px; margin-top: 12px; }
+  .nudge button { padding: 9px 4px; }
+  .nudge .name { font-weight: 600; }
+  @media (max-width: 560px) {
+    .lane { grid-template-columns: 90px 1fr 100px; }
+    .nudge { grid-template-columns: repeat(5, 1fr); }
+    .nudge .name { grid-column: 1 / -1; }
+  }
   .hint { color: var(--dim); font-size: 13px; margin: 12px 0 0; }
   .bar { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 16px; display: none; }
   .bar.on { display: block; }
   .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
-  .bar.on i { animation: fill 8.5s linear forwards; }
+  .bar.on i { animation: fill var(--secs, 12.5s) linear forwards; }
   @keyframes fill { to { width: 100%; } }
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
   .stat b { display: block; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -78,7 +85,7 @@
   <section id="offline" hidden>
     <div class="card">
       <h2>Start the script</h2>
-      <p style="margin-top:0">This page controls a small program on your Mac that plays the same sound on two Bluetooth speakers and removes the echo between them. The program is not running, or this browser blocked the connection to it.</p>
+      <p style="margin-top:0">This page controls a small program on your Mac that plays the same sound on two Bluetooth speakers and the Mac's own speakers, and removes the echo between them. The program is not running, or this browser blocked the connection to it.</p>
       <ol>
         <li>Install the tools once.
           <pre>brew install --cask blackhole-2ch
@@ -110,13 +117,8 @@ git clone https://github.com/Kankshit-02/speaker-sync</pre></li>
         <button class="primary" id="cal">Sync with microphone</button>
         <button id="measure">Measure only</button>
       </div>
-      <div class="nudge">
-        <button data-cmd="-10">&minus;10 ms</button>
-        <button data-cmd="-1">&minus;1 ms</button>
-        <button data-cmd="+1">+1 ms</button>
-        <button data-cmd="+10">+10 ms</button>
-      </div>
-      <p class="hint" id="hint"></p>
+      <div id="nudges"></div>
+      <p class="hint">Plus makes a speaker play later, minus makes it play earlier, in milliseconds. Press Sync twice, a minute apart, and the program also learns how fast the speakers drift.</p>
     </div>
 
     <div class="card">
@@ -156,7 +158,6 @@ function ago(seconds) {
 }
 
 function render(s) {
-  const [a, b] = s.speakers;
   $("pill").classList.add("on");
   $("pillText").textContent = s.demo ? "Connected, metronome demo" : "Connected";
   $("offline").hidden = true;
@@ -165,36 +166,46 @@ function render(s) {
   // Big number: the last gap the microphone heard.
   const num = $("gapNum"), sub = $("gapSub");
   if (s.busy) {
-    sub.textContent = "Listening. Sound is muted for about 8 seconds while the speakers chirp.";
+    sub.textContent = `Listening. Sound is muted for about ${Math.round(s.measure_s)} seconds while the speakers chirp.`;
   } else if (!s.last) {
     num.innerHTML = "&ndash;<small>ms</small>";
     num.className = "num";
     sub.textContent = "Not measured yet. Press Sync with microphone.";
   } else {
     const g = Math.abs(s.last.gap_ms);
-    const late = s.last.gap_ms >= 0 ? b.name : a.name;
     num.innerHTML = g.toFixed(1) + "<small>ms</small>";
     num.className = "num " + (s.last.fixed || g < 5 ? "good" : g < 20 ? "warn" : "bad");
     sub.textContent = (s.last.fixed
-      ? `${late} was this far behind. Corrected ${ago(s.now - s.last.t)}.`
-      : `${late} is this far behind. Measured ${ago(s.now - s.last.t)}.`);
+      ? `${s.last.late} was this far behind ${s.last.early}. Corrected ${ago(s.now - s.last.t)}.`
+      : `${s.last.late} is this far behind ${s.last.early}. Measured ${ago(s.now - s.last.t)}.`);
   }
+  $("bar").style.setProperty("--secs", s.measure_s + "s");
   $("bar").classList.toggle("on", s.busy);
 
   // Lanes: the striped part is how long each speaker holds the sound.
-  const scale = Math.max(100, a.wait_ms, b.wait_ms) * 1.25;
+  const scale = Math.max(100, ...s.speakers.map(sp => sp.wait_ms)) * 1.25;
   $("lanes").innerHTML = s.speakers.map(sp => {
     const hold = sp.wait_ms / scale * 100;
-    const note = sp.waiting ? "waiting for sound" : sp.wait_ms < 0.5 ? "plays right away" : `waits ${sp.wait_ms.toFixed(0)} ms`;
+    const note = sp.muted ? "muted" : sp.waiting ? "waiting for sound" : sp.wait_ms < 0.5 ? "plays right away" : `waits ${sp.wait_ms.toFixed(0)} ms`;
     return `<div class="lane"><div class="name">${sp.name}</div>
       <div class="track"><div class="hold" style="width:${hold}%"></div><div class="play" style="width:${100 - hold}%"></div></div>
       <div class="note">${note}</div></div>`;
   }).join("");
 
-  for (const btn of document.querySelectorAll("button")) btn.disabled = s.busy;
-  $("hint").textContent = `Plus delays ${a.name}. Minus delays ${b.name}. Press Sync twice, a minute apart, and the program also learns how fast the speakers drift.`;
+  // Nudge rows are built once, so a click is never lost to a redraw.
+  const box = $("nudges");
+  if (box.children.length !== s.speakers.length) {
+    box.innerHTML = s.speakers.map((sp, i) => `<div class="nudge"><div class="name">${sp.name}</div>` +
+      ["-10", "-1", "+1", "+10"].map(n => `<button data-cmd="${i + 1}${n}">${n.replace("-", "&minus;")}</button>`).join("") +
+      `<button data-cmd="mute ${i + 1}">Mute</button></div>`).join("");
+  }
+  s.speakers.forEach((sp, i) => {
+    box.children[i].querySelector(".name").textContent = sp.name;
+    box.children[i].lastElementChild.textContent = sp.muted ? "Unmute" : "Mute";
+  });
 
-  $("drift").textContent = (s.drift_per_min >= 0 ? "+" : "") + s.drift_per_min.toFixed(1);
+  for (const btn of document.querySelectorAll("button")) btn.disabled = s.busy;
+  $("drift").textContent = s.drift_per_min.toFixed(1);
   $("buf").textContent = Math.max(...s.speakers.map(sp => Math.abs(sp.buffer_ms))).toFixed(1);
   $("drops").textContent = s.speakers.reduce((n, sp) => n + sp.underruns, 0);
 
@@ -230,7 +241,7 @@ async function poll() {
 
 $("cal").onclick = () => send("cal");
 $("measure").onclick = () => send("m");
-for (const btn of document.querySelectorAll("[data-cmd]")) btn.onclick = () => send(btn.dataset.cmd);
+$("nudges").onclick = e => { if (e.target.dataset.cmd) send(e.target.dataset.cmd); };
 poll();
 setInterval(poll, 1000);
 </script>

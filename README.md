@@ -1,14 +1,16 @@
 # speaker-sync
 
-Play Mac audio on two Bluetooth speakers at the same time, in sync.
+Play Mac audio on two Bluetooth speakers and the Mac's built-in speakers at the
+same time, in sync.
 
 macOS can already send audio to two speakers with a Multi-Output Device, but each
 Bluetooth speaker adds a different delay, so you hear an echo. This script delays
-the early speaker until both match, and measures the gap with the Mac microphone.
+the early speakers until all match, and measures the gap with the Mac microphone.
 
 ```
 Mac output -> BlackHole 2ch -> sync.py -+-> speaker A (delayed by N ms)
-                                        +-> speaker B
+                                        +-> speaker B (delayed by N ms)
+                                        +-> built-in speakers (delayed by N ms)
                      Mac microphone -> measures the gap
 ```
 
@@ -26,8 +28,9 @@ Connect both speakers over Bluetooth, then:
 ```
 
 `run.sh` switches the Mac output to BlackHole, runs the script, and restores the
-previous output on exit. The default speakers are "JBL GO" and "JBL Go 3". Pass
-`--out "Name A" "Name B"` for others.
+previous output on exit. The default speakers are "JBL GO", "JBL Go 3" and
+"MacBook Air Speakers". Pass two or three names for others, for example
+`./run.sh --out "JBL GO" "JBL Go 3"` to leave the built-in speakers out.
 
 ## Web page
 
@@ -42,8 +45,10 @@ The script accepts commands only from its own page and from the published one.
 |---|---|
 | `cal` | Play test chirps, measure the gap with the microphone, fix it |
 | `m` | Measure only |
-| `+N` / `-N` | Nudge the gap by N ms |
-| `=N` | Set the gap to N ms |
+| `3+N` / `3-N` | Make speaker 3 play N ms later / earlier. Speakers are numbered in `--out` order |
+| `mute 3` | Silence speaker 3, or turn it back on |
+| `+N` / `-N` | Nudge the gap between the first two speakers by N ms |
+| `=N` | Set that gap to N ms |
 | `s` | Status |
 | `q` | Quit |
 
@@ -54,6 +59,7 @@ speakers drift apart and cancels that drift.
 
 ## Limits
 
+- Muted speakers still chirp during `cal` and `m`, so they stay in sync.
 - The gap is different on every Bluetooth connection, so run `cal` at each start.
 - Speakers drift 1 to 4 ms per minute inside their own buffers. Software cannot
   see that drift, only the microphone can. Run `cal` again when you hear an echo.
